@@ -395,6 +395,32 @@ def test_execute_runs_names_the_local_agent_the_way_the_runner_does(action_modul
     assert captured["execution_target"] == "local"
 
 
+def test_execute_runs_local_names_the_local_serve_in_the_summary(action_module, monkeypatch, tmp_path):
+    """A local execution's summary names the server on this machine as
+    agent-runtimes 1.10.11 starts it: `serve local:` (a bare `serve` is a
+    runtime on Datalayer)."""
+    summary = tmp_path / "summary.md"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(action_module, "execute_evalset_spec", lambda _client, **kwargs: {"evalset_id": "evalset-1"})
+    monkeypatch.setattr(action_module, "make_client", lambda **kwargs: object())
+    monkeypatch.setattr(action_module, "load_evalset_spec", lambda path: {"name": "x", "cases": [{"name": "c"}]})
+    monkeypatch.setenv("INPUT_MODE", "execute-runs")
+    monkeypatch.setenv("INPUT_API_KEY", "key")
+    monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", "spec.json")
+    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "jupyter-data-analyst")
+    monkeypatch.setenv("INPUT_EXECUTION_TARGET", "local")
+    assert action_module.main() == 0
+    written = summary.read_text(encoding="utf-8")
+    assert "- Local runtime CLI: `agent-runtimes serve local: --port 8765 --find-free-port`" in written
+    assert "`agent-runtimes serve --port" not in written
+
+
+def test_the_action_installs_agent_runtimes_whose_serve_takes_local():
+    action = (Path(__file__).resolve().parents[1] / "action.yml").read_text(encoding="utf-8")
+    assert 'python -m pip install "agent-runtimes>=1.10.11"' in action
+
+
 def test_execute_runs_hands_the_concurrency_and_the_budget_to_the_launch(action_module, monkeypatch):
     """A cloud execution is a launch (B2-15): the runner gets the pool size
     and the credits cap the workflow inputs name."""

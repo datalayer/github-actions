@@ -608,7 +608,7 @@ def _run_execute_runs_mode() -> int:
             f"- Local runtime endpoint: {local_agent_base_url or 'http://127.0.0.1:8765'}\n"
         )
         append_step_summary(
-            "- Local runtime CLI: `agent-runtimes serve --port 8765 --find-free-port`\n"
+            "- Local runtime CLI: `agent-runtimes serve local: --port 8765 --find-free-port`\n"
         )
     append_step_summary(f"- Executed evalset id: {executed_evalset_id}\n")
     append_step_summary(f"- Agentspec ids: {', '.join(agent_spec_ids)}\n")
