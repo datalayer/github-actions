@@ -551,7 +551,7 @@ def test_execute_runs_hands_the_git_context_and_names_the_live_report(action_mod
 
     def fake_execute(_client, **kwargs):
         seen.update(kwargs)
-        return {"evalset_id": "evalset-1", "launch_ids": ["launch-9"], "view_url": "https://datalayer.app/runs/launch-9"}
+        return {"evalset_id": "evalset-1", "launch_ids": ["launch-9"], "view_url": "https://datalayer.app/benchmark/runs/launch-9"}
 
     outputs = tmp_path / "outputs.txt"
     summary = tmp_path / "summary.md"
@@ -571,9 +571,9 @@ def test_execute_runs_hands_the_git_context_and_names_the_live_report(action_mod
     assert action_module.main() == 0
     assert seen["git"]["sha"] == "abc" and seen["git"]["repository"] == "datalayer/x" and seen["git"]["run_id"] == "7"
     written = dict(line.split("=", 1) for line in outputs.read_text(encoding="utf-8").splitlines())
-    assert written["live_report_url"] == "https://datalayer.app/runs/launch-9"
+    assert written["live_report_url"] == "https://datalayer.app/benchmark/runs/launch-9"
     text = summary.read_text(encoding="utf-8")
-    assert text.splitlines()[2] == "**Live report:** https://datalayer.app/runs/launch-9"
+    assert text.splitlines()[2] == "**Live report:** https://datalayer.app/benchmark/runs/launch-9"
     assert "- Launches: launch-9" in text
 
 
@@ -870,3 +870,13 @@ def test_prepare_spec_refuses_a_lane_the_loader_does_not_know(action_module, mon
     monkeypatch.setenv("INPUT_PREPARED_SPEC_OUTPUT_DIR", str(tmp_path / "artifacts"))
     assert action_module.main() == 1
     assert not (tmp_path / "artifacts").exists()
+
+
+def test_a_run_where_no_case_passed_is_said_without_a_gate(action_module, monkeypatch, tmp_path, capsys):
+    code, outputs, summary = _run_report(action_module, monkeypatch, tmp_path, _scored_report(0.0, 0.0))
+    assert code == 0 and outputs["gate_status"] == "skipped"
+    assert "::warning title=Datalayer Evals::candidate: no case passed" in capsys.readouterr().out
+    assert "no case passed in the latest run" in summary
+
+    _run_report(action_module, monkeypatch, tmp_path, _scored_report(0.5, 0.0))
+    assert "::warning" not in capsys.readouterr().out

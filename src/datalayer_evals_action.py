@@ -225,6 +225,18 @@ def quality_gate(
     return ("failed" if reasons else "passed"), reasons
 
 
+def nothing_passed(report: Mapping[str, Any]) -> list[str]:
+    """The experiments whose latest scored run passed no case at all. With no
+    gate set the step still succeeds, so this is what says it."""
+    return [
+        str(experiment.get("name") or experiment.get("id") or "experiment")
+        for experiment in report.get("experiments") or []
+        if isinstance(experiment, dict)
+        and isinstance(experiment.get("latest_pass_rate"), (int, float))
+        and float(experiment["latest_pass_rate"]) <= 0.0
+    ]
+
+
 def append_github_output(key: str, value: str) -> None:
     """Write one output; a value of several lines goes between delimiters, the
     only form Actions reads it in."""
@@ -1009,6 +1021,13 @@ def main() -> int:
     gate_status, gate_reasons = quality_gate(
         primary_report, pass_rate_threshold=pass_rate_threshold, max_regression=max_regression
     )
+
+    for name in nothing_passed(primary_report) + (
+        nothing_passed(secondary_report) if resolved_secondary_evalset_id else []
+    ):
+        message = f"{name}: no case passed in the latest run"
+        print(f"::warning title=Datalayer Evals::{message}")
+        append_step_summary(f"> **Warning:** {message}\n\n")
 
     append_github_output("live_report_url", live_report_url)
     append_github_output("comparison_url", comparison_url)
