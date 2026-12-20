@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
@@ -39,7 +40,7 @@ from agent_runtimes.evals.remote import (
 
 
 def _comparison_url(evalset_id: str, launch_ids: Sequence[str] = ()) -> str:
-    """The cross-agentspec comparison of a benchmark (B6-03, B5-08).
+    """The cross-agentspec comparison of a benchmark.
 
     Composed from `benchmark_url` rather than built from a base of its own:
     where the product lives is `agent_runtimes.evals.links`' business, and two
@@ -58,6 +59,9 @@ def _comparison_url(evalset_id: str, launch_ids: Sequence[str] = ()) -> str:
         return f"{page}/compare"
     return f"{page}/compare?launches={quote(','.join(named), safe=',')}"
 
+
+#: What an evalset spec may say it runs in; the loader refuses anything else.
+RUN_ENVIRONMENTS = ("sdk", "ui")
 
 #: What marks this action's own comment on a pull request, so a later run
 #: updates it instead of adding a second one.
@@ -90,7 +94,7 @@ def decision_comment(
     report_url: str,
     benchmark: str = "",
 ) -> str:
-    """What the action posts back to the pull request (B6-04).
+    """What the action posts back to the pull request.
 
     The decisions and where to read the result, and nothing else. Not the pass
     rates, not the failed tasks, not the outputs: those are in the report, which
@@ -145,7 +149,7 @@ def parse_request_timeout_seconds(raw: str, default: int = 180) -> int:
 
 
 def git_context(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Where this launch comes from, read from what Actions sets (B6-02).
+    """Where this launch comes from, read from what Actions sets.
 
     The commit, the ref, the repository, the action run, and the pull
     request when there is one — from the event payload when it names it,
@@ -198,7 +202,7 @@ def parse_gate(raw: str, name: str) -> float | None:
 def quality_gate(
     report: Mapping[str, Any], *, pass_rate_threshold: float | None, max_regression: float | None
 ) -> tuple[str, list[str]]:
-    """The gates' verdict from the scores (B6-05): `passed`, `failed`, or
+    """The gates' verdict from the scores: `passed`, `failed`, or
     `skipped` when no gate is set; and the reasons, one per experiment that
     failed one. An experiment with no scored run does not pass a gate — a
     missing score is not a passing one."""
@@ -222,11 +226,17 @@ def quality_gate(
 
 
 def append_github_output(key: str, value: str) -> None:
+    """Write one output; a value of several lines goes between delimiters, the
+    only form Actions reads it in."""
     output_path = os.getenv("GITHUB_OUTPUT", "")
     if not output_path:
         return
     with open(output_path, "a", encoding="utf-8") as stream:
-        stream.write(f"{key}={value}\n")
+        if "\n" in value or "\r" in value:
+            delimiter = f"ghadelimiter_{uuid.uuid4()}"
+            stream.write(f"{key}<<{delimiter}\n{value}\n{delimiter}\n")
+        else:
+            stream.write(f"{key}={value}\n")
 
 
 def append_step_summary(text: str) -> None:
@@ -386,7 +396,7 @@ def _write_comparison_summary(
         delta = secondary_avg - primary_avg
         lines.append(f"| Delta (Secondary - Primary) | {delta * 100:+.1f} pts | |")
     lines.append("")
-    # Where to read each side in the product (B6-03): the file a reviewer is
+    # Where to read each side in the product: the file a reviewer is
     # handed should not make them go and find the pages themselves.
     if primary_comparison_url or secondary_comparison_url:
         lines.append("Compare in Datalayer:")
@@ -441,6 +451,10 @@ def _prepare_lane_spec(
     output_dir: str,
     output_file: str,
 ) -> Path:
+    if run_environment not in RUN_ENVIRONMENTS:
+        raise ValueError(
+            f"run-environment must be one of {', '.join(RUN_ENVIRONMENTS)}, got {run_environment!r}"
+        )
     source = Path(source_path)
     if not source.exists():
         raise FileNotFoundError(f"Evalset spec file not found: {source}")
@@ -543,7 +557,7 @@ def _run_execute_runs_mode() -> int:
         return 2
 
     client = make_client(
-        api_key=api_key,
+        api_key,
         ai_agents_url=ai_agents_url,
         iam_url=iam_url,
         runtimes_url=runtimes_url,
@@ -579,7 +593,7 @@ def _run_execute_runs_mode() -> int:
     append_github_output("executed_evalset_id", executed_evalset_id)
     append_github_output("evalset_id", executed_evalset_id)
     append_github_output("live_report_url", live_report_url)
-    # Where several agentspecs are compared against each other (B6-03): the
+    # Where several agentspecs are compared against each other: the
     # launches this execution submitted, named, so the link is this run's
     # comparison rather than whatever is newest by the time somebody opens it.
     launch_ids = [str(item) for item in (execution.get("launch_ids") or []) if str(item or "").strip()]
@@ -593,7 +607,7 @@ def _run_execute_runs_mode() -> int:
     append_github_output("secondary_comparison_url", "")
 
     append_step_summary("## Datalayer Evals Report\n\n")
-    # The first line is where to read it (B6-01).
+    # The first line is where to read it.
     append_step_summary(f"**Live report:** {live_report_url}\n\n")
     if comparison_url:
         append_step_summary(f"**Comparison:** {comparison_url}\n\n")
@@ -639,7 +653,7 @@ def _execute_eval_runs(
     budget: float | None = None,
 ) -> dict[str, Any]:
     """The runner's answer, whole: the evalset it made, the launches it
-    submitted and where to read them (`view_url`, B6-01)."""
+    submitted and where to read them (`view_url`)."""
     try:
         execution_run_limit = max(1, int(run_limit_raw))
     except ValueError:
@@ -659,8 +673,8 @@ def _execute_eval_runs(
         "launch_source": "datalayer-github-actions",
         "execution_target": execution_target,
         "request_timeout_seconds": request_timeout_seconds,
-        # A cloud execution is a launch the platform runs (BENCHMARK.md,
-        # B2-15): how many sandboxes per experiment, and what it may spend.
+        # A cloud execution is a launch the platform runs: how many
+        # sandboxes per experiment, and what it may spend.
         "concurrency": concurrency,
         "credits_limit": budget,
         "log": print,
@@ -674,7 +688,7 @@ def _execute_eval_runs(
         exec_kwargs["agent_name"] = local_agent_name
     exec_kwargs = {key: value for key, value in exec_kwargs.items() if value is not None}
 
-    # Where the launch comes from rides on it (B6-02); empty outside Actions.
+    # Where the launch comes from rides on it; empty outside Actions.
     exec_kwargs["git"] = git_context()
 
     execution = execute_evalset_spec(client, **exec_kwargs)
@@ -685,7 +699,7 @@ def _execute_eval_runs(
 
 
 def _decisions_about(*, ai_agents_url: str, api_key: str, evalset_id: str, launch_id: str) -> list[dict[str, Any]]:
-    """What was decided about the benchmark this workflow ran (B6-04).
+    """What was decided about the benchmark this workflow ran.
 
     Asked of the service directly rather than through the runner: CI knows the
     benchmark it ran and nothing else — not the report a reviewer opened, let
@@ -697,7 +711,8 @@ def _decisions_about(*, ai_agents_url: str, api_key: str, evalset_id: str, launc
     base = str(ai_agents_url or "").strip().rstrip("/")
     if not base:
         raise ValueError("post-decision needs ai-agents-url")
-    query = {"limit": "50"}
+    # The service lists the oldest first: ask for as many as it gives at once.
+    query = {"limit": "200"}
     if evalset_id:
         query["evalset_id"] = evalset_id
     if launch_id:
@@ -748,11 +763,11 @@ def _put_comment(*, token: str, repository: str, pr_number: str, body: str) -> s
 
 
 def _run_post_decision_mode() -> int:
-    """Tell the pull request what a reviewer decided (B6-04).
+    """Tell the pull request what a reviewer decided.
 
     The round trip CI cannot see the end of: the action ran the benchmark and
-    left a link, somebody opened it, investigated and recorded a decision
-    (B4-03), and this brings that decision back to where the change is being
+    left a link, somebody opened it, investigated and recorded a decision,
+    and this brings that decision back to where the change is being
     discussed.
     """
     api_key = os.getenv("INPUT_API_KEY", "").strip()
@@ -862,13 +877,11 @@ def main() -> int:
         run_limit = 50
 
     client = make_client(
-        api_key=api_key,
+        api_key,
         ai_agents_url=ai_agents_url,
         iam_url=iam_url,
         runtimes_url=runtimes_url,
     )
-
-    executed_evalset_id = ""
 
     try:
         resolved_evalset_id = _resolve_evalset_id(
@@ -920,7 +933,7 @@ def main() -> int:
         return 1
 
     # A benchmark with more than one experiment has a cross-agentspec
-    # comparison to read (B6-03). No launches are named: this mode reports on
+    # comparison to read. No launches are named: this mode reports on
     # runs that already exist, so the page compares the two newest launches.
     comparison_url = (
         _comparison_url(resolved_evalset_id)
@@ -1013,7 +1026,7 @@ def main() -> int:
     append_github_output("secondary_timestamped_csv_file", secondary_outputs["timestamped_csv_file"])
     append_github_output("comparison_summary_file", comparison_summary_file)
     append_github_output("evalset_id", resolved_evalset_id)
-    append_github_output("executed_evalset_id", executed_evalset_id)
+    append_github_output("executed_evalset_id", "")
     append_github_output("failed_run_count", str(total_failed))
     append_github_output("primary_failed_run_count", str(primary_failures["failed_run_count"]))
     append_github_output("secondary_failed_run_count", str(secondary_failures["failed_run_count"]))
@@ -1022,16 +1035,13 @@ def main() -> int:
         append_step_summary("## Datalayer Evals Report\n\n")
         append_step_summary(f"**Live report:** {live_report_url}\n\n")
         if comparison_url:
-            # Where several subjects are read against each other (B6-03).
+            # Where several subjects are read against each other.
             append_step_summary(f"**Comparison:** {comparison_url}\n\n")
         if gate_status != "skipped":
             append_step_summary(f"- Quality gate: **{gate_status}**\n")
             for reason in gate_reasons:
                 append_step_summary(f"  - {reason}\n")
         append_step_summary(f"- Primary evalset: {resolved_evalset_id}\n")
-        if executed_evalset_id:
-            append_step_summary(f"- Executed evalset (real runs): {executed_evalset_id}\n")
-            append_step_summary(f"- Execution target: {execution_target}\n")
         append_step_summary(f"- Primary markdown report: {primary_outputs['report_file']}\n")
         if primary_outputs["csv_file"]:
             append_step_summary(f"- Primary CSV report: {primary_outputs['csv_file']}\n")

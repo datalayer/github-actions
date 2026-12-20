@@ -1,10 +1,12 @@
 import importlib.util
 import json
+import re
 import sys
 import types
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 @pytest.fixture
@@ -39,7 +41,12 @@ def action_module(monkeypatch):
         "run_ids": [],
     }
     evals_pkg.load_evalset_spec = lambda *_args, **_kwargs: {"name": "spec", "cases": []}
-    evals_pkg.make_client = lambda *_args, **_kwargs: _StubClient()
+
+    # The runner's own signature: a keyword it does not take fails here as there.
+    def make_client(token=None, *, iam_url=None, runtimes_url=None, ai_agents_url=None):
+        return _StubClient()
+
+    evals_pkg.make_client = make_client
     evals_pkg.now_iso = lambda: "2026-01-01T00:00:00Z"
     evals_pkg.render_eval_report_markdown = lambda *_args, **_kwargs: "# report"
     evals_pkg.timestamp_slug = lambda _value: "20260101T000000Z"
@@ -184,7 +191,7 @@ def test_main_prepare_spec_mode_writes_lane_specific_spec(action_module, monkeyp
     output_file = tmp_path / "github_output.txt"
     monkeypatch.setenv("INPUT_MODE", "prepare-spec")
     monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", str(spec_file))
-    monkeypatch.setenv("INPUT_RUN_ENVIRONMENT", "sdk-proxy")
+    monkeypatch.setenv("INPUT_RUN_ENVIRONMENT", "ui")
     monkeypatch.setenv("INPUT_PREPARED_SPEC_OUTPUT_DIR", str(tmp_path / "artifacts"))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
     monkeypatch.setattr(action_module, "append_step_summary", lambda _text: None)
@@ -202,7 +209,7 @@ def test_main_prepare_spec_mode_writes_lane_specific_spec(action_module, monkeyp
             break
     assert prepared_path is not None
     payload = json.loads(prepared_path.read_text(encoding="utf-8"))
-    assert payload["run_environment"] == "sdk-proxy"
+    assert payload["run_environment"] == "ui"
 
 
 def test_main_execute_runs_mode_requires_agentspec_ids(action_module, monkeypatch):
@@ -252,7 +259,7 @@ def test_main_execute_runs_mode_forwards_request_timeout_seconds(
     assert captured["request_timeout_seconds"] == 45
 
 
-# --- The contract the action keeps (BENCHMARK.md, B0-05) -------------------
+# --- The contract the action keeps -------------------------------------------
 
 
 def _manifest_outputs() -> list[str]:
@@ -336,7 +343,7 @@ def test_run_report_writes_its_outputs(action_module, monkeypatch, tmp_path):
     assert written["failed_run_count"] == "0"
     assert written["live_report_url"] == "https://datalayer.app/benchmarks/evalset-1"
     assert written["gate_status"] == "skipped"  # no gate asked for
-    # The first thing the summary says is where to read it (B6-01).
+    # The first thing the summary says is where to read it.
     assert summary.read_text(encoding="utf-8").splitlines()[2].startswith("**Live report:** https://datalayer.app/benchmarks/evalset-1")
     assert Path(written["report_file"]).read_text(encoding="utf-8").strip() == "# report"
     assert "Datalayer Evals Report" in summary.read_text(encoding="utf-8")
@@ -397,18 +404,17 @@ def test_execute_runs_names_the_local_agent_the_way_the_runner_does(action_modul
 
 def test_execute_runs_local_names_the_local_serve_in_the_summary(action_module, monkeypatch, tmp_path):
     """A local execution's summary names the server on this machine as
-    agent-runtimes 1.10.11 starts it: `serve local:` (a bare `serve` is a
+    agent-runtimes starts it: `serve local:` (a bare `serve` is a
     runtime on Datalayer)."""
     summary = tmp_path / "summary.md"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     monkeypatch.setattr(action_module, "execute_evalset_spec", lambda _client, **kwargs: {"evalset_id": "evalset-1"})
-    monkeypatch.setattr(action_module, "make_client", lambda **kwargs: object())
     monkeypatch.setattr(action_module, "load_evalset_spec", lambda path: {"name": "x", "cases": [{"name": "c"}]})
     monkeypatch.setenv("INPUT_MODE", "execute-runs")
     monkeypatch.setenv("INPUT_API_KEY", "key")
     monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", "spec.json")
-    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "jupyter-data-analyst")
+    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "data-analyst")
     monkeypatch.setenv("INPUT_EXECUTION_TARGET", "local")
     assert action_module.main() == 0
     written = summary.read_text(encoding="utf-8")
@@ -418,11 +424,11 @@ def test_execute_runs_local_names_the_local_serve_in_the_summary(action_module, 
 
 def test_the_action_installs_agent_runtimes_whose_serve_takes_local():
     action = (Path(__file__).resolve().parents[1] / "action.yml").read_text(encoding="utf-8")
-    assert 'python -m pip install "agent-runtimes>=1.10.11"' in action
+    assert 'python -m pip install "agent-runtimes>=1.13.62"' in action
 
 
 def test_execute_runs_hands_the_concurrency_and_the_budget_to_the_launch(action_module, monkeypatch):
-    """A cloud execution is a launch (B2-15): the runner gets the pool size
+    """A cloud execution is a launch: the runner gets the pool size
     and the credits cap the workflow inputs name."""
     seen = {}
 
@@ -431,12 +437,11 @@ def test_execute_runs_hands_the_concurrency_and_the_budget_to_the_launch(action_
         return {"evalset_id": "evalset-1"}
 
     monkeypatch.setattr(action_module, "execute_evalset_spec", fake_execute)
-    monkeypatch.setattr(action_module, "make_client", lambda **kwargs: object())
     monkeypatch.setattr(action_module, "load_evalset_spec", lambda path: {"name": "x", "cases": [{"name": "c"}]})
     monkeypatch.setenv("INPUT_MODE", "execute-runs")
     monkeypatch.setenv("INPUT_API_KEY", "key")
     monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", "spec.json")
-    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "jupyter-data-analyst")
+    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "data-analyst")
     monkeypatch.setenv("INPUT_CONCURRENCY", "8")
     monkeypatch.setenv("INPUT_BUDGET", "12.5")
     assert action_module.main() == 0
@@ -486,7 +491,7 @@ def _scored_report(latest: float, drift: float) -> dict:
 
 
 def test_the_quality_gate_is_computed_from_the_scores(action_module, monkeypatch, tmp_path):
-    """B6-05: a fixture below the threshold yields `failed`, fails the step,
+    """A fixture below the threshold yields `failed`, fails the step,
     and changes no other output; above it, `passed`; no gate, `skipped`."""
     without = _run_report(action_module, monkeypatch, tmp_path, _scored_report(0.7, -0.1))
     assert without[0] == 0 and without[1]["gate_status"] == "skipped"
@@ -558,12 +563,11 @@ def test_execute_runs_hands_the_git_context_and_names_the_live_report(action_mod
     monkeypatch.setenv("GITHUB_RUN_ID", "7")
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
     monkeypatch.setattr(action_module, "execute_evalset_spec", fake_execute)
-    monkeypatch.setattr(action_module, "make_client", lambda **kwargs: object())
     monkeypatch.setattr(action_module, "load_evalset_spec", lambda path: {"name": "x", "cases": [{"name": "c"}]})
     monkeypatch.setenv("INPUT_MODE", "execute-runs")
     monkeypatch.setenv("INPUT_API_KEY", "key")
     monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", "spec.json")
-    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "jupyter-data-analyst")
+    monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "data-analyst")
     assert action_module.main() == 0
     assert seen["git"]["sha"] == "abc" and seen["git"]["repository"] == "datalayer/x" and seen["git"]["run_id"] == "7"
     written = dict(line.split("=", 1) for line in outputs.read_text(encoding="utf-8").splitlines())
@@ -574,7 +578,7 @@ def test_execute_runs_hands_the_git_context_and_names_the_live_report(action_mod
 
 
 def _two_experiment_report() -> dict:
-    """A benchmark two agentspecs ran: what B6-03's link is for."""
+    """A benchmark two agentspecs ran: what the comparison link is for."""
     return {
         "generated_at": "2026-01-01T00:00:00Z",
         "evalset_id": "evalset-1",
@@ -588,7 +592,7 @@ def _two_experiment_report() -> dict:
 def test_run_report_links_the_comparison_when_more_than_one_subject_ran(
     action_module, monkeypatch, tmp_path
 ):
-    """B6-03: one evalset with several agentspec experiments links to the
+    """One evalset with several agentspec experiments links to the
     cross-agentspec comparison."""
     monkeypatch.chdir(tmp_path)
     outputs = tmp_path / "outputs.txt"
@@ -629,7 +633,7 @@ def test_one_subject_has_nothing_to_compare(action_module, monkeypatch, tmp_path
 
 
 def test_execute_runs_links_the_launches_it_submitted(action_module, monkeypatch, tmp_path):
-    """B6-03: the link names this execution's launches, not whatever is newest
+    """The link names this execution's launches, not whatever is newest
     by the time somebody opens it."""
     monkeypatch.chdir(tmp_path)
     outputs = tmp_path / "outputs.txt"
@@ -641,7 +645,6 @@ def test_execute_runs_links_the_launches_it_submitted(action_module, monkeypatch
     monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", "spec.json")
     monkeypatch.setenv("INPUT_AGENT_SPEC_IDS", "agent-a,agent-b")
     monkeypatch.setenv("INPUT_EXECUTION_TARGET", "cloud")
-    monkeypatch.setattr(action_module, "make_client", lambda **kwargs: object())
     monkeypatch.setattr(
         action_module,
         "_execute_eval_runs",
@@ -693,7 +696,7 @@ DECIDED = [
 
 
 def test_the_decision_comment_says_what_was_decided_and_where_to_read_it(action_module):
-    """B6-04: the decision and the link, and nothing else — a pull request is a
+    """The decision and the link, and nothing else — a pull request is a
     public place in most repositories, and the numbers are behind an account."""
     body = action_module.decision_comment(
         decisions=DECIDED,
@@ -808,7 +811,9 @@ def test_post_decision_without_a_token_still_hands_over_the_comment(action_modul
 
     written = dict(line.split("=", 1) for line in outputs.read_text(encoding="utf-8").splitlines() if "=" in line)
     assert written["decision_posted"] == ""
-    assert "Datalayer benchmark review" in written["decision_comment"]
+    comment = _written_outputs(outputs)["decision_comment"]
+    assert comment.startswith("## Datalayer benchmark review\n")
+    assert comment.endswith(action_module.DECISION_MARKER)
 
 
 def test_post_decision_needs_something_to_ask_about(action_module, monkeypatch):
@@ -818,3 +823,50 @@ def test_post_decision_needs_something_to_ask_about(action_module, monkeypatch):
     monkeypatch.delenv("INPUT_LAUNCH_ID", raising=False)
 
     assert action_module.main() == 2
+
+
+def _written_outputs(path: Path) -> dict[str, str]:
+    """GITHUB_OUTPUT as Actions reads it: `key=value`, or lines between a
+    delimiter; any other line fails the step there, and here."""
+    found: dict[str, str] = {}
+    lines = iter(path.read_text(encoding="utf-8").splitlines())
+    for line in lines:
+        head = line.split("=", 1)[0]
+        if "<<" in head:
+            key, delimiter = line.split("<<", 1)
+            value = []
+            for inner in lines:
+                if inner == delimiter:
+                    break
+                value.append(inner)
+            else:
+                raise AssertionError(f"{key} has no closing delimiter")
+            found[key] = "\n".join(value)
+        else:
+            assert "=" in line, f"Actions refuses this line: {line!r}"
+            key, value = line.split("=", 1)
+            found[key] = value
+    return found
+
+
+def test_every_input_reaches_the_script():
+    """An input that is declared and not handed over is dropped without a word."""
+    root = Path(__file__).resolve().parents[1]
+    action = yaml.safe_load((root / "action.yml").read_text(encoding="utf-8"))
+    step = next(item for item in action["runs"]["steps"] if item.get("id") == "run")
+    handed = set(re.findall(r"inputs\.([a-z-]+)", " ".join(step["env"].values())))
+    # These two are the upload step's.
+    assert set(action["inputs"]) - handed == {"upload-report-artifacts", "report-artifact-name"}
+    source = (root / "src" / "datalayer_evals_action.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'"(INPUT_[A-Z_]+)"', source)) == set(step["env"])
+
+
+def test_prepare_spec_refuses_a_lane_the_loader_does_not_know(action_module, monkeypatch, tmp_path):
+    spec_file = tmp_path / "simple.evalset.json"
+    spec_file.write_text(json.dumps({"name": "simple", "cases": []}), encoding="utf-8")
+    monkeypatch.setenv("INPUT_MODE", "prepare-spec")
+    monkeypatch.setenv("INPUT_EVALSET_SPEC_FILE", str(spec_file))
+    monkeypatch.setenv("INPUT_RUN_ENVIRONMENT", "sdk-proxy")
+    monkeypatch.setenv("INPUT_PREPARED_SPEC_OUTPUT_DIR", str(tmp_path / "artifacts"))
+    assert action_module.main() == 1
+    assert not (tmp_path / "artifacts").exists()

@@ -29,7 +29,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test dependencies
-        run: python -m pip install --upgrade pip pytest
+        run: python -m pip install --upgrade pip pytest httpx pyyaml
 
       - name: Run unit tests
         run: pytest -q

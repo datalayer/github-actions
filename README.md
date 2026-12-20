@@ -16,10 +16,14 @@ reports contain the full structured failure diagnostics (per-run failure causes,
 stages, types and detail excerpts). Failures are also aggregated into the GitHub
 step summary and exposed as action outputs.
 
-It supports two execution modes:
+The `mode` input picks what it does:
 
-- Primary report mode (single evalset).
-- Comparison mode (primary + secondary evalsets) with a generated summary markdown.
+- `run-report` (the default): report on an evalset that has runs, or on two, with a
+  generated comparison summary. It can also hold the scores to a quality gate.
+- `execute-runs`: create the evalset from a spec file and run it.
+- `prepare-spec`: write a copy of a spec file for a lane, `sdk` or `ui`. It needs no API key
+  of its own, though `api-key` stays a required input.
+- `post-decision`: post what a reviewer decided to the pull request.
 
 Real run execution is runner-first and uses `agent_runtimes.evals.remote.execute_evalset_spec`
 in `mode=execute-runs`. With `execution-target: cloud` (the default) the runner submits one
@@ -29,7 +33,8 @@ launch to its end; it is the same `agent-runtimes evals run` path the CLI takes.
 `execution-target: local` the tasks run on the job's machine through a local `agent-runtimes`
 server and the runs are recorded on the platform.
 
-Evalsets can be provided as IDs, or created on the fly from spec files.
+`execute-runs` creates its evalset from a spec file. `run-report` needs an evalset that already has
+runs: one it creates from a spec file is empty, and an empty report fails the action.
 
 Primary report mode produces, for each report:
 
@@ -46,7 +51,7 @@ Every generated report includes a **Per-Case Outcomes** section, rendered by the
 `agent-runtimes` report helpers from each run's `metrics.case_results`. For every
 case it shows the pass rate across the fetched runs and an **Avg Score** in the
 `[0, 1]` range (the mean of that case's per-run `score`). When multiple
-agentspecs are present (for example `codemode` vs `nocodemode`), a per-case
+agentspecs are present (for example one with codemode and one without), a per-case
 pass-rate-by-agentspec table is added so you can see which cases regress under
 which variant.
 
@@ -68,8 +73,9 @@ they never appear in workflow files or logs:
 | `DATALAYER_ACCOUNT_UID` | `account-uid` | Optional | Account context used for eval operations (user, organization, or team UID). Used only when `billing-entity-uid` is empty. |
 | `DATALAYER_BILLING_ENTITY_UID` | `billing-entity-uid` | Optional | Billing Entity context used for eval operations (user, organization, or team UID). Teams carry their own credits, so a team UID scopes ownership and credit consumption to that team. Takes precedence over `account-uid`. |
 
-If the selected agentspec model provider needs credentials, define those as
-GitHub secrets too and expose them as environment variables on the action step.
+A cloud run needs no model credentials: the platform runs the agents. With
+`execution-target: local` the agent runs in the job, so define its model provider's
+credentials as GitHub secrets and expose them as environment variables on the step.
 
 Amazon Bedrock example (for Bedrock-hosted models referenced by agentspecs):
 
@@ -82,24 +88,25 @@ Amazon Bedrock example (for Bedrock-hosted models referenced by agentspecs):
 Reference them in the consumer workflow:
 
 ```yaml
-- name: Run eval report (Bedrock-backed agentspec)
-	uses: datalayer/github-actions@v1
-	env:
-		AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-		AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-		AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
-	with:
-		api-key: ${{ secrets.DATALAYER_API_KEY }}
-			account-uid: ${{ secrets.DATALAYER_ACCOUNT_UID }}
-		billing-entity-uid: ${{ secrets.DATALAYER_BILLING_ENTITY_UID }}
-		evalset-id: 01KXXXXXXXXXXXX
+- name: Run evals on this machine (Bedrock-backed agentspec)
+  uses: datalayer/github-actions@main
+  env:
+    AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+    AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+    AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION }}
+  with:
+    mode: execute-runs
+    execution-target: local
+    evalset-spec-file: .github/evals/spec.evalset.json
+    agentspec-ids: text-normalizer-demo
+    api-key: ${{ secrets.DATALAYER_API_KEY }}
 ```
 
-	To make account and billing contexts optional at dispatch time while still
-	defaulting to secrets, use the `||` fallback:
+To make account and billing contexts optional at dispatch time while still
+defaulting to secrets, use the `||` fallback:
 
 ```yaml
-	  account-uid: ${{ inputs.account_uid || secrets.DATALAYER_ACCOUNT_UID }}
+  account-uid: ${{ inputs.account_uid || secrets.DATALAYER_ACCOUNT_UID }}
   billing-entity-uid: ${{ inputs.billing_entity_uid || secrets.DATALAYER_BILLING_ENTITY_UID }}
 ```
 
@@ -112,19 +119,26 @@ any timestamped/secondary/comparison files) as a build artifact in a final step
 
 ### Inputs
 
-- evalset-id: required, target evalset UID
-- evalset-spec-file: optional, path to primary evalset spec JSON; action creates evalset and reports it
+- mode: optional, default run-report; one of run-report, execute-runs, prepare-spec or post-decision
+- evalset-id: target evalset UID, for run-report and post-decision
+- evalset-spec-file: path to the evalset spec JSON, for execute-runs and prepare-spec
 - secondary-evalset-id: optional, secondary evalset UID
 - secondary-evalset-spec-file: optional, path to secondary evalset spec JSON
 - api-key: required, Datalayer API key
-- ai-agents-url: optional, override API URL
+- ai-agents-url: optional, override API URL; required by mode=post-decision
 - account-uid: optional, account UID context for eval operations (used only when billing-entity-uid is empty)
 - billing-entity-uid: optional, billing entity UID context for eval operations (user, organization, or team UID; a team UID scopes ownership and credits to that team)
 
 When `account-uid` is omitted (or empty), calls run in the default account
 context for the API key. When `billing-entity-uid` is omitted (or empty),
 the action does not force a billing override.
-- run-limit: optional, default 50
+- run-environment: optional, default sdk; the lane an evalset lands in, sdk or ui
+- run-limit: optional, default 50; runs fetched per experiment in run-report, and **launches submitted in execute-runs, each one spending credits**, so set it there
+- request-timeout-seconds: optional, default 180; timeout of one agent call in execute-runs
+- launch-id: optional, a launch to read the decisions of, for post-decision
+- github-token: optional, posts the decision comment; without it the comment is only an output
+- repository, pr-number: optional, where to post it; read from the workflow's event by default
+- prepared-spec-output-dir, prepared-spec-output-file: optional, where prepare-spec writes
 - output-markdown: optional, default evals-report.md
 - secondary-output-markdown: optional, output file for secondary report
 - comparison-summary-output: optional, output file for secondary-vs-primary summary
@@ -148,17 +162,23 @@ Both gates are computed from the scores in the report, never from its text. A fa
 
 In mode=execute-runs the action also puts where the launch came from on the launch — the commit (`GITHUB_SHA`), the ref, the repository, the action run id and the pull request number when there is one — as the launch's `config.git`. Datalayer indexes it, shows it on the launch's page, and names it in the report's methodology, so a result can always be traced back to the change that produced it.
 
-At least one of evalset-id or evalset-spec-file must be provided.
+execute-runs needs evalset-spec-file and agentspec-ids; a local execution takes one agentspec id per
+step, because the server registers every agentspec under the same local name. run-report needs
+evalset-id; post-decision needs evalset-id or launch-id.
 
 ### Outputs
 
 - live-report-url: where to read the result in Datalayer — the launch's page after execute-runs, the benchmark's page after run-report. It is also the first line of the step summary
+- evalset-id: the evalset reported or created; executed-evalset-id: the one execute-runs created
+- comparison-url, secondary-comparison-url: where to compare the agentspecs, when more than one ran
+- prepared-spec-path, spec-path: the spec prepare-spec wrote
+- decision-comment, decision-count, decision-posted: what post-decision found and posted
 - gate-status: `passed`, `failed`, or `skipped` when no gate was set (mode=run-report)
 - report-file: markdown report file path
 - csv-file: CSV report file path (empty when export-csv=false)
 - log-file: full structured report JSON log file path (captures all failure causes)
-- timestamped_report_file: timestamped markdown path
-- timestamped_csv_file: timestamped CSV path
+- timestamped-report-file: timestamped markdown path
+- timestamped-csv-file: timestamped CSV path
 - secondary-report-file: secondary markdown report path
 - secondary-csv-file: secondary CSV report path
 - secondary-log-file: secondary structured report JSON log
@@ -174,90 +194,107 @@ At least one of evalset-id or evalset-spec-file must be provided.
 Example workflow step (single evalset):
 
 ```yaml
-uses: datalayer/github-actions@v1
+uses: datalayer/github-actions@main
 with:
-	evalset-id: 01KXXXXXXXXXXXX
-	api-key: ${{ secrets.DATALAYER_API_KEY }}
-	account-uid: ${{ secrets.DATALAYER_ACCOUNT_UID }}
-	run-limit: "50"
-	output-markdown: artifacts/evals-report.md
-	export-csv: "true"
+  evalset-id: 01KXXXXXXXXXXXX
+  api-key: ${{ secrets.DATALAYER_API_KEY }}
+  account-uid: ${{ secrets.DATALAYER_ACCOUNT_UID }}
+  run-limit: "50"
+  output-markdown: artifacts/evals-report.md
+  export-csv: "true"
 ```
 
 Example workflow step (single evalset, account + billing context):
 
 ```yaml
-uses: datalayer/github-actions@v1
+uses: datalayer/github-actions@main
 with:
-	evalset-id: 01KXXXXXXXXXXXX
-	api-key: ${{ secrets.DATALAYER_API_KEY }}
-	account-uid: ${{ secrets.DATALAYER_ACCOUNT_UID }}
-	billing-entity-uid: ${{ secrets.DATALAYER_BILLING_ENTITY_UID }}
-	run-limit: "50"
-	output-markdown: artifacts/evals-report.md
-	export-csv: "true"
+  evalset-id: 01KXXXXXXXXXXXX
+  api-key: ${{ secrets.DATALAYER_API_KEY }}
+  account-uid: ${{ secrets.DATALAYER_ACCOUNT_UID }}
+  billing-entity-uid: ${{ secrets.DATALAYER_BILLING_ENTITY_UID }}
+  run-limit: "50"
+  output-markdown: artifacts/evals-report.md
+  export-csv: "true"
 ```
 
-Example workflow step with execute-runs (runner-backed):
+Run an evalset on Datalayer, then report on it. `execute-runs` writes no report of its own:
 
 ```yaml
-uses: datalayer/github-actions@v1
-with:
-	mode: execute-runs
-	evalset-id: 01KXXXXXXXXXXXX
-	api-key: ${{ secrets.DATALAYER_API_KEY }}
-	account-uid: ${{ secrets.DATALAYER_ACCOUNT_UID }}
-	evalset-spec-file: .github/evals/spec.evalset.json
-	agentspec-ids: example-evals,example-evals-nocodemode
-	agent-environment-name: ai-agents-env
-	execution-target: cloud
-	billing-entity-uid: ${{ secrets.DATALAYER_BILLING_ENTITY_UID }}
-	output-markdown: artifacts/evals-report.md
-	export-csv: "true"
+- name: Execute the runs
+  id: execute
+  uses: datalayer/github-actions@main
+  with:
+    mode: execute-runs
+    api-key: ${{ secrets.DATALAYER_API_KEY }}
+    billing-entity-uid: ${{ secrets.DATALAYER_BILLING_ENTITY_UID }}
+    evalset-spec-file: .github/evals/spec.evalset.json
+    agentspec-ids: text-normalizer-demo,text-normalizer-no-codemode-demo
+    run-limit: "1"
+    budget: "10"
+    upload-report-artifacts: "false"
+
+- name: Report
+  uses: datalayer/github-actions@main
+  with:
+    evalset-id: ${{ steps.execute.outputs.executed-evalset-id }}
+    api-key: ${{ secrets.DATALAYER_API_KEY }}
+    billing-entity-uid: ${{ secrets.DATALAYER_BILLING_ENTITY_UID }}
+    output-markdown: artifacts/evals-report.md
 ```
 
-Example workflow step with execute-runs on local agent-runtimes:
+The same on the job's machine, through a local agent-runtimes server:
 
 ```yaml
-uses: datalayer/github-actions@v1
+uses: datalayer/github-actions@main
 with:
-	mode: execute-runs
-	evalset-id: 01KXXXXXXXXXXXX
-	api-key: ${{ secrets.DATALAYER_API_KEY }}
-	evalset-spec-file: .github/evals/spec.evalset.json
-	agentspec-ids: example-evals
-	execution-target: local
-	auto-start-local-agent-runtime: "true"
-	local-agent-base-url: http://127.0.0.1:8765
-	local-agent-name: default
-	output-markdown: artifacts/evals-local-report.md
-	export-csv: "true"
+  mode: execute-runs
+  api-key: ${{ secrets.DATALAYER_API_KEY }}
+  evalset-spec-file: .github/evals/spec.evalset.json
+  agentspec-ids: text-normalizer-demo
+  run-limit: "1"
+  execution-target: local
+  auto-start-local-agent-runtime: "true"
+  upload-report-artifacts: "false"
 ```
 
-The action now includes a final upload step by default (`upload-report-artifacts=true`) that publishes markdown/csv/log artifacts.
+Post a reviewer's decision to the pull request (the job needs `pull-requests: write`):
+
+```yaml
+uses: datalayer/github-actions@main
+with:
+  mode: post-decision
+  evalset-id: 01KXXXXXXXXXXXX
+  api-key: ${{ secrets.DATALAYER_API_KEY }}
+  ai-agents-url: ${{ vars.DATALAYER_AI_AGENTS_URL }}
+  github-token: ${{ secrets.GITHUB_TOKEN }}
+  upload-report-artifacts: "false"
+```
+
+The action has a final upload step by default (`upload-report-artifacts=true`) that publishes markdown/csv/log artifacts.
 
 To disable built-in upload and manage upload yourself:
 
 ```yaml
-uses: datalayer/github-actions@v1
+uses: datalayer/github-actions@main
 with:
-	evalset-id: 01KXXXXXXXXXXXX
-	api-key: ${{ secrets.DATALAYER_API_KEY }}
-	upload-report-artifacts: "false"
+  evalset-id: 01KXXXXXXXXXXXX
+  api-key: ${{ secrets.DATALAYER_API_KEY }}
+  upload-report-artifacts: "false"
 ```
 
-Example workflow step (two spec files, one comparison run):
+Example workflow step (two evalsets that have runs, one comparison):
 
 ```yaml
-uses: datalayer/github-actions@v1
+uses: datalayer/github-actions@main
 with:
-	evalset-spec-file: .github/evals/no-codemode.evalset.json
-	secondary-evalset-spec-file: .github/evals/codemode.evalset.json
-	api-key: ${{ secrets.DATALAYER_API_KEY }}
-	output-markdown: artifacts/no-codemode-report.md
-	secondary-output-markdown: artifacts/codemode-report.md
-	comparison-summary-output: artifacts/comparison-summary.md
-	export-csv: "true"
+  evalset-id: 01KXXXXXXXXXXXX
+  secondary-evalset-id: 01KYYYYYYYYYYYY
+  api-key: ${{ secrets.DATALAYER_API_KEY }}
+  output-markdown: artifacts/no-codemode-report.md
+  secondary-output-markdown: artifacts/codemode-report.md
+  comparison-summary-output: artifacts/comparison-summary.md
+  export-csv: "true"
 ```
 
 Upload artifacts in the consumer workflow:
@@ -265,29 +302,29 @@ Upload artifacts in the consumer workflow:
 ```yaml
 uses: actions/upload-artifact@v4
 with:
-	name: evals-report
-	path: |
-		artifacts/evals-report.md
-		artifacts/evals-report.csv
-		artifacts/evals-report.md.log
+  name: evals-report
+  path: |
+    artifacts/evals-report.md
+    artifacts/evals-report.csv
+    artifacts/evals-report.md.log
 ```
 
-For two-spec comparison mode, also upload:
+For a comparison, also upload:
 
 ```
-		artifacts/no-codemode-report.md
-		artifacts/no-codemode-report.csv
-		artifacts/no-codemode-report.md.log
-		artifacts/codemode-report.md
-		artifacts/codemode-report.csv
-		artifacts/codemode-report.md.log
-		artifacts/comparison-summary.md
+    artifacts/no-codemode-report.md
+    artifacts/no-codemode-report.csv
+    artifacts/no-codemode-report.md.log
+    artifacts/codemode-report.md
+    artifacts/codemode-report.csv
+    artifacts/codemode-report.md.log
+    artifacts/comparison-summary.md
 ```
 
 ### Publish New Versions
 
 1. Commit and push changes to main.
-2. Tag a version.```yaml
+2. Tag a version.
 
 3. Push the tag.
 
@@ -308,4 +345,4 @@ Move major tag:
 git tag -f v1 v1.0.0
 git push -f origin v1
 
-Consumers should reference v1 for stable updates, or pin an immutable tag for strict reproducibility.
+No version is tagged yet, so the examples above use `main`. Once one is, consumers should reference v1 for stable updates, or pin an immutable tag for strict reproducibility.

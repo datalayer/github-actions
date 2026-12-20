@@ -72,7 +72,7 @@ inputs:
     required: false
     default: ""
   run-environment:
-    description: Optional run environment label passed through to the action runtime.
+    description: The lane an evalset spec lands in, sdk or ui.
     required: false
     default: "sdk"
   request-timeout-seconds:
@@ -189,7 +189,7 @@ outputs:
     value: ${{ steps.run.outputs.live_report_url }}
   comparison-url:
     description: >-
-      The cross-agentspec comparison of the benchmark (B6-03): the launches this
+      The cross-agentspec comparison of the benchmark: the launches this
       execution submitted after execute-runs, and the benchmark's two newest
       launches after run-report. Empty where only one subject ran, since there
       is nothing to compare.
@@ -285,7 +285,7 @@ runs:
       shell: bash
       run: |
         python -m pip install --upgrade pip
-        python -m pip install "agent-runtimes>=1.10.11"
+        python -m pip install "agent-runtimes>=1.13.62"
 
     - name: Run Datalayer Evals Report
       id: run
@@ -293,6 +293,10 @@ runs:
       env:
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_EVALSET_ID: ${{ inputs.evalset-id }}
+        INPUT_LAUNCH_ID: ${{ inputs.launch-id }}
+        INPUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        INPUT_REPOSITORY: ${{ inputs.repository }}
+        INPUT_PR_NUMBER: ${{ inputs.pr-number }}
         INPUT_EVALSET_SPEC_FILE: ${{ inputs.evalset-spec-file }}
         INPUT_SECONDARY_EVALSET_ID: ${{ inputs.secondary-evalset-id }}
         INPUT_SECONDARY_EVALSET_SPEC_FILE: ${{ inputs.secondary-evalset-spec-file }}
@@ -313,6 +317,8 @@ runs:
         INPUT_RUNTIMES_URL: ${{ inputs.runtimes-url }}
         INPUT_AGENT_SPEC_IDS: ${{ inputs.agentspec-ids }}
         INPUT_AGENT_ENVIRONMENT_NAME: ${{ inputs.agent-environment-name }}
+        INPUT_CONCURRENCY: ${{ inputs.concurrency }}
+        INPUT_BUDGET: ${{ inputs.budget }}
         INPUT_EXECUTION_TARGET: ${{ inputs.execution-target }}
         INPUT_AUTO_START_LOCAL_AGENT_RUNTIME: ${{ inputs.auto-start-local-agent-runtime }}
         INPUT_LOCAL_AGENT_BASE_URL: ${{ inputs.local-agent-base-url }}
