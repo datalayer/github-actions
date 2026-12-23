@@ -346,7 +346,7 @@ def test_run_report_writes_its_outputs(action_module, monkeypatch, tmp_path):
     # The first thing the summary says is where to read it.
     assert summary.read_text(encoding="utf-8").splitlines()[2].startswith("**Live report:** https://datalayer.app/benchmarks/evalset-1")
     assert Path(written["report_file"]).read_text(encoding="utf-8").strip() == "# report"
-    assert "Datalayer Evals Report" in summary.read_text(encoding="utf-8")
+    assert "Datalayer Benchmark Report" in summary.read_text(encoding="utf-8")
 
 
 def test_a_single_run_is_a_valid_limit(action_module, monkeypatch, tmp_path):
@@ -402,10 +402,10 @@ def test_execute_runs_names_the_local_agent_the_way_the_runner_does(action_modul
     assert captured["execution_target"] == "local"
 
 
-def test_execute_runs_local_names_the_local_serve_in_the_summary(action_module, monkeypatch, tmp_path):
+def test_execute_runs_local_names_the_local_run_in_the_summary(action_module, monkeypatch, tmp_path):
     """A local execution's summary names the server on this machine as
-    agent-runtimes starts it: `serve local:` (a bare `serve` is a
-    runtime on Datalayer)."""
+    the agent CLI starts it: `run local:` (a bare `run` is a runtime on
+    Datalayer)."""
     summary = tmp_path / "summary.md"
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
@@ -418,13 +418,13 @@ def test_execute_runs_local_names_the_local_serve_in_the_summary(action_module, 
     monkeypatch.setenv("INPUT_EXECUTION_TARGET", "local")
     assert action_module.main() == 0
     written = summary.read_text(encoding="utf-8")
-    assert "- Local runtime CLI: `agent-runtimes serve local: --port 8765 --find-free-port`" in written
-    assert "`agent-runtimes serve --port" not in written
+    assert "- Local runtime CLI: `agent run local: --port 8765 --find-free-port`" in written
+    assert "serve" not in written
 
 
-def test_the_action_installs_agent_runtimes_whose_serve_takes_local():
+def test_the_action_installs_agent_runtimes_with_agent_run():
     action = (Path(__file__).resolve().parents[1] / "action.yml").read_text(encoding="utf-8")
-    assert 'python -m pip install "agent-runtimes>=1.13.62"' in action
+    assert 'python -m pip install "agent-runtimes>=1.13.84"' in action
 
 
 def test_execute_runs_hands_the_concurrency_and_the_budget_to_the_launch(action_module, monkeypatch):
@@ -875,7 +875,7 @@ def test_prepare_spec_refuses_a_lane_the_loader_does_not_know(action_module, mon
 def test_a_run_where_no_case_passed_is_said_without_a_gate(action_module, monkeypatch, tmp_path, capsys):
     code, outputs, summary = _run_report(action_module, monkeypatch, tmp_path, _scored_report(0.0, 0.0))
     assert code == 0 and outputs["gate_status"] == "skipped"
-    assert "::warning title=Datalayer Evals::candidate: no case passed" in capsys.readouterr().out
+    assert "::warning title=Datalayer Benchmarks::candidate: no case passed" in capsys.readouterr().out
     assert "no case passed in the latest run" in summary
 
     _run_report(action_module, monkeypatch, tmp_path, _scored_report(0.5, 0.0))

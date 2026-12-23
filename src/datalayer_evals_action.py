@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Run eval reports from GitHub Actions via the agent-runtimes API.
+"""Run Datalayer benchmark reports from GitHub Actions via the agent-runtimes API.
 
 This action talks to the Datalayer platform through the ``agent-runtimes``
-client (``AgentClient``) and the ``agent-runtimes`` eval-report helpers
+client (``AgentClient``) and the ``agent-runtimes`` report helpers
 directly (no CLI subprocess), so the generated reports include the full
 structured failure diagnostics that the report engine renders (per-run failure
 causes, stages, types and detail excerpts). The action also aggregates those
 failures into the GitHub step summary and exposes them as action outputs.
 
 For ``execution_target=local``, runtime lifecycle/debug operations are expected
-to be handled with the ``agent-runtimes`` CLI.
+to be handled with the ``agent`` CLI.
 """
 
 from __future__ import annotations
@@ -286,7 +286,7 @@ def _resolve_evalset_id(
     )
     created_id = str(((payload.get("evalset") or {}).get("id") or "")).strip()
     if not created_id:
-        raise ValueError(f"Evalset create response did not contain an id: {payload}")
+        raise ValueError(f"Benchmark create response did not contain an id: {payload}")
     return created_id
 
 
@@ -389,7 +389,7 @@ def _write_comparison_summary(
     secondary_failures = collect_report_failures(secondary_report)
 
     lines: list[str] = []
-    lines.append("# Evals Comparison Summary")
+    lines.append("# Benchmarks Comparison Summary")
     lines.append("")
     lines.append(f"- Primary: {primary_label}")
     lines.append(f"- Secondary: {secondary_label}")
@@ -418,7 +418,7 @@ def _write_comparison_summary(
             lines.append(f"- Secondary: {secondary_comparison_url}")
         lines.append("")
     lines.append("Notes:")
-    lines.append("- Use the same eval cases in both specs.")
+    lines.append("- Use the same cases in both benchmark specs.")
     lines.append("- Keep only one controlled variable between primary and secondary.")
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -469,7 +469,7 @@ def _prepare_lane_spec(
         )
     source = Path(source_path)
     if not source.exists():
-        raise FileNotFoundError(f"Evalset spec file not found: {source}")
+        raise FileNotFoundError(f"Benchmark spec file not found: {source}")
 
     payload = json.loads(source.read_text(encoding="utf-8"))
     payload["run_environment"] = run_environment
@@ -504,18 +504,18 @@ def _run_prepare_spec_mode() -> int:
             output_file=output_file,
         )
     except Exception as exc:
-        print(f"Failed to prepare evalset spec: {exc}", file=sys.stderr)
-        append_step_summary("## Datalayer Evals Report\n\n")
-        append_step_summary(f"- Error: `Failed to prepare evalset spec: {exc}`\n")
+        print(f"Failed to prepare the benchmark spec: {exc}", file=sys.stderr)
+        append_step_summary("## Datalayer Benchmark Report\n\n")
+        append_step_summary(f"- Error: `Failed to prepare the benchmark spec: {exc}`\n")
         return 1
 
     append_github_output("prepared_spec_path", str(prepared))
     append_github_output("spec_path", str(prepared))
 
-    append_step_summary("## Datalayer Evals Report\n\n")
+    append_step_summary("## Datalayer Benchmark Report\n\n")
     append_step_summary("- Mode: prepare-spec\n")
     append_step_summary(f"- Lane: {run_environment}\n")
-    append_step_summary(f"- Prepared evalset spec: {prepared}\n\n")
+    append_step_summary(f"- Prepared benchmark spec: {prepared}\n\n")
     return 0
 
 
@@ -594,9 +594,9 @@ def _run_execute_runs_mode() -> int:
             budget=budget,
         )
     except Exception as exc:
-        message = f"Failed to execute eval runs: {exc}"
+        message = f"Failed to execute the benchmark runs: {exc}"
         print(message, file=sys.stderr)
-        append_step_summary("## Datalayer Evals Report\n\n")
+        append_step_summary("## Datalayer Benchmark Report\n\n")
         append_step_summary(f"- Error: `{message}`\n")
         return 1
 
@@ -618,7 +618,7 @@ def _run_execute_runs_mode() -> int:
     append_github_output("comparison_url", comparison_url)
     append_github_output("secondary_comparison_url", "")
 
-    append_step_summary("## Datalayer Evals Report\n\n")
+    append_step_summary("## Datalayer Benchmark Report\n\n")
     # The first line is where to read it.
     append_step_summary(f"**Live report:** {live_report_url}\n\n")
     if comparison_url:
@@ -634,9 +634,9 @@ def _run_execute_runs_mode() -> int:
             f"- Local runtime endpoint: {local_agent_base_url or 'http://127.0.0.1:8765'}\n"
         )
         append_step_summary(
-            "- Local runtime CLI: `agent-runtimes serve local: --port 8765 --find-free-port`\n"
+            "- Local runtime CLI: `agent run local: --port 8765 --find-free-port`\n"
         )
-    append_step_summary(f"- Executed evalset id: {executed_evalset_id}\n")
+    append_step_summary(f"- Executed benchmark id: {executed_evalset_id}\n")
     append_step_summary(f"- Agentspec ids: {', '.join(agent_spec_ids)}\n")
     launch_ids = [str(item) for item in (execution.get("launch_ids") or [])]
     if launch_ids:
@@ -706,7 +706,7 @@ def _execute_eval_runs(
     execution = execute_evalset_spec(client, **exec_kwargs)
     executed_evalset_id = str(execution.get("evalset_id") or "").strip()
     if not executed_evalset_id:
-        raise RuntimeError("Runner did not return an evalset id.")
+        raise RuntimeError("Runner did not return a benchmark id.")
     return dict(execution)
 
 
@@ -805,7 +805,7 @@ def _run_post_decision_mode() -> int:
     except Exception as exc:  # noqa: BLE001 - the reason belongs in the summary
         message = f"Failed to read the decisions: {exc}"
         print(message, file=sys.stderr)
-        append_step_summary("## Datalayer Evals Report\n\n")
+        append_step_summary("## Datalayer Benchmark Report\n\n")
         append_step_summary(f"- Error: `{message}`\n")
         return 1
 
@@ -819,7 +819,7 @@ def _run_post_decision_mode() -> int:
     append_github_output("decision_count", str(len(decisions)))
     append_github_output("decision_comment", body)
 
-    append_step_summary("## Datalayer Evals Report\n\n")
+    append_step_summary("## Datalayer Benchmark Report\n\n")
     append_step_summary("- Mode: post-decision\n")
     if not body:
         append_github_output("decision_posted", "")
@@ -906,7 +906,7 @@ def main() -> int:
     except Exception as exc:
         message = f"Failed to resolve primary evalset: {exc}"
         print(message, file=sys.stderr)
-        append_step_summary("## Datalayer Evals Report\n\n")
+        append_step_summary("## Datalayer Benchmark Report\n\n")
         append_step_summary(f"- Error: `{message}`\n")
         return 2
 
@@ -923,7 +923,7 @@ def main() -> int:
         except Exception as exc:
             message = f"Failed to resolve secondary evalset: {exc}"
             print(message, file=sys.stderr)
-            append_step_summary("## Datalayer Evals Report\n\n")
+            append_step_summary("## Datalayer Benchmark Report\n\n")
             append_step_summary(f"- Error: `{message}`\n")
             return 2
 
@@ -940,7 +940,7 @@ def main() -> int:
     except Exception as exc:
         message = f"Failed to generate primary report: {exc}"
         print(message, file=sys.stderr)
-        append_step_summary("## Datalayer Evals Report\n\n")
+        append_step_summary("## Datalayer Benchmark Report\n\n")
         append_step_summary(f"- Error: `{message}`\n")
         return 1
 
@@ -983,7 +983,7 @@ def main() -> int:
         except Exception as exc:
             message = f"Failed to generate secondary report: {exc}"
             print(message, file=sys.stderr)
-            append_step_summary("## Datalayer Evals Report\n\n")
+            append_step_summary("## Datalayer Benchmark Report\n\n")
             append_step_summary(f"- Error: `{message}`\n")
             return 1
 
@@ -1026,7 +1026,7 @@ def main() -> int:
         nothing_passed(secondary_report) if resolved_secondary_evalset_id else []
     ):
         message = f"{name}: no case passed in the latest run"
-        print(f"::warning title=Datalayer Evals::{message}")
+        print(f"::warning title=Datalayer Benchmarks::{message}")
         append_step_summary(f"> **Warning:** {message}\n\n")
 
     append_github_output("live_report_url", live_report_url)
@@ -1051,7 +1051,7 @@ def main() -> int:
     append_github_output("secondary_failed_run_count", str(secondary_failures["failed_run_count"]))
 
     if primary_outputs["report_file"]:
-        append_step_summary("## Datalayer Evals Report\n\n")
+        append_step_summary("## Datalayer Benchmark Report\n\n")
         append_step_summary(f"**Live report:** {live_report_url}\n\n")
         if comparison_url:
             # Where several subjects are read against each other.
@@ -1060,7 +1060,7 @@ def main() -> int:
             append_step_summary(f"- Quality gate: **{gate_status}**\n")
             for reason in gate_reasons:
                 append_step_summary(f"  - {reason}\n")
-        append_step_summary(f"- Primary evalset: {resolved_evalset_id}\n")
+        append_step_summary(f"- Primary benchmark: {resolved_evalset_id}\n")
         append_step_summary(f"- Primary markdown report: {primary_outputs['report_file']}\n")
         if primary_outputs["csv_file"]:
             append_step_summary(f"- Primary CSV report: {primary_outputs['csv_file']}\n")
@@ -1071,7 +1071,7 @@ def main() -> int:
         if primary_outputs["log_file"]:
             append_step_summary(f"- Primary report log (full JSON): {primary_outputs['log_file']}\n")
         if resolved_secondary_evalset_id:
-            append_step_summary(f"- Secondary evalset: {resolved_secondary_evalset_id}\n")
+            append_step_summary(f"- Secondary benchmark: {resolved_secondary_evalset_id}\n")
             append_step_summary(f"- Secondary markdown report: {secondary_outputs['report_file']}\n")
             if secondary_outputs["csv_file"]:
                 append_step_summary(f"- Secondary CSV report: {secondary_outputs['csv_file']}\n")

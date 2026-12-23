@@ -8,19 +8,21 @@ This repository contains reusable GitHub Actions for Datalayer workflows.
 
 ## datalayer-evals
 
-The datalayer-evals action runs Datalayer evals in CI and produces report artifacts.
+The datalayer-evals action runs Datalayer benchmarks in CI and produces report artifacts.
+A benchmark is a suite of cases (stored as an *evalset*, hence the `evalset-*` inputs); the
+evals are the comparisons of the catalogue it is graded with (`contains`, `equals`, `llm-judge`…).
 
 It uses the `agent-runtimes` `AgentClient` and the `agent-runtimes`
-eval-report helpers directly rather than shelling out to the CLI, so the generated
+report helpers directly rather than shelling out to the `agent` CLI, so the generated
 reports contain the full structured failure diagnostics (per-run failure causes,
 stages, types and detail excerpts). Failures are also aggregated into the GitHub
 step summary and exposed as action outputs.
 
 The `mode` input picks what it does:
 
-- `run-report` (the default): report on an evalset that has runs, or on two, with a
+- `run-report` (the default): report on a benchmark that has runs, or on two, with a
   generated comparison summary. It can also hold the scores to a quality gate.
-- `execute-runs`: create the evalset from a spec file and run it.
+- `execute-runs`: create the benchmark from a spec file and run it.
 - `prepare-spec`: write a copy of a spec file for a lane, `sdk` or `ui`. It needs no API key
   of its own, though `api-key` stays a required input.
 - `post-decision`: post what a reviewer decided to the pull request.
@@ -29,12 +31,15 @@ Real run execution is runner-first and uses `agent_runtimes.evals.remote.execute
 in `mode=execute-runs`. With `execution-target: cloud` (the default) the runner submits one
 **launch** per run — one experiment per agentspec id — that the Datalayer platform executes on
 a pool of sandboxes as the account, grades and keeps the evidence of, and the action follows the
-launch to its end; it is the same `agent-runtimes evals run` path the CLI takes. With
+launch to its end; it is the same path `agent benchmarks run` takes. With
 `execution-target: local` the tasks run on the job's machine through a local `agent-runtimes`
 server and the runs are recorded on the platform.
 
-`execute-runs` creates its evalset from a spec file. `run-report` needs an evalset that already has
+`execute-runs` creates its benchmark from a spec file. `run-report` needs a benchmark that already has
 runs: one it creates from a spec file is empty, and an empty report fails the action.
+
+Every eval a spec names must be one the runner executes: `execute-runs` refuses a spec that names
+another, with its name, before the benchmark is created.
 
 Primary report mode produces, for each report:
 
@@ -57,7 +62,7 @@ which variant.
 
 Canonical score semantics, case-vs-report evaluator guidance, and interpretation
 rules (agent-backed vs synthetic behavior) are documented in the UI docs:
-[Evals](https://datalayer.ai/docs/evals).
+[Benchmarks](https://datalayer.ai/docs/benchmarks).
 
 If a run does not store `case_results`, the Per-Case Outcomes section notes that
 no per-case results were recorded and only aggregate pass-rate metrics are shown.
@@ -70,8 +75,8 @@ they never appear in workflow files or logs:
 | Secret | Maps to input | Required | Purpose |
 | :-- | :-- | :-- | :-- |
 | `DATALAYER_API_KEY` | `api-key` | ✅ Required | Authenticates every call the action makes to Datalayer. |
-| `DATALAYER_ACCOUNT_UID` | `account-uid` | Optional | Account context used for eval operations (user, organization, or team UID). Used only when `billing-entity-uid` is empty. |
-| `DATALAYER_BILLING_ENTITY_UID` | `billing-entity-uid` | Optional | Billing Entity context used for eval operations (user, organization, or team UID). Teams carry their own credits, so a team UID scopes ownership and credit consumption to that team. Takes precedence over `account-uid`. |
+| `DATALAYER_ACCOUNT_UID` | `account-uid` | Optional | Account context used for benchmark operations (user, organization, or team UID). Used only when `billing-entity-uid` is empty. |
+| `DATALAYER_BILLING_ENTITY_UID` | `billing-entity-uid` | Optional | Billing Entity context used for benchmark operations (user, organization, or team UID). Teams carry their own credits, so a team UID scopes ownership and credit consumption to that team. Takes precedence over `account-uid`. |
 
 A cloud run needs no model credentials: the platform runs the agents. With
 `execution-target: local` the agent runs in the job, so define its model provider's
@@ -88,7 +93,7 @@ Amazon Bedrock example (for Bedrock-hosted models referenced by agentspecs):
 Reference them in the consumer workflow:
 
 ```yaml
-- name: Run evals on this machine (Bedrock-backed agentspec)
+- name: Run a benchmark on this machine (Bedrock-backed agentspec)
   uses: datalayer/github-actions@main
   env:
     AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -120,19 +125,19 @@ any timestamped/secondary/comparison files) as a build artifact in a final step
 ### Inputs
 
 - mode: optional, default run-report; one of run-report, execute-runs, prepare-spec or post-decision
-- evalset-id: target evalset UID, for run-report and post-decision
-- evalset-spec-file: path to the evalset spec JSON, for execute-runs and prepare-spec
-- secondary-evalset-id: optional, secondary evalset UID
-- secondary-evalset-spec-file: optional, path to secondary evalset spec JSON
+- evalset-id: the benchmark's id, for run-report and post-decision
+- evalset-spec-file: path to the benchmark spec JSON, for execute-runs and prepare-spec
+- secondary-evalset-id: optional, a second benchmark's id
+- secondary-evalset-spec-file: optional, path to a second benchmark spec JSON
 - api-key: required, Datalayer API key
 - ai-agents-url: optional, override API URL; required by mode=post-decision
-- account-uid: optional, account UID context for eval operations (used only when billing-entity-uid is empty)
-- billing-entity-uid: optional, billing entity UID context for eval operations (user, organization, or team UID; a team UID scopes ownership and credits to that team)
+- account-uid: optional, account UID context for benchmark operations (used only when billing-entity-uid is empty)
+- billing-entity-uid: optional, billing entity UID context for benchmark operations (user, organization, or team UID; a team UID scopes ownership and credits to that team)
 
 When `account-uid` is omitted (or empty), calls run in the default account
 context for the API key. When `billing-entity-uid` is omitted (or empty),
 the action does not force a billing override.
-- run-environment: optional, default sdk; the lane an evalset lands in, sdk or ui
+- run-environment: optional, default sdk; the lane a benchmark lands in, sdk or ui
 - run-limit: optional, default 50; runs fetched per experiment in run-report, and **launches submitted in execute-runs, each one spending credits**, so set it there
 - request-timeout-seconds: optional, default 180; timeout of one agent call in execute-runs
 - launch-id: optional, a launch to read the decisions of, for post-decision
@@ -169,7 +174,7 @@ evalset-id; post-decision needs evalset-id or launch-id.
 ### Outputs
 
 - live-report-url: where to read the result in Datalayer — the launch's page after execute-runs, the benchmark's page after run-report. It is also the first line of the step summary
-- evalset-id: the evalset reported or created; executed-evalset-id: the one execute-runs created
+- evalset-id: the benchmark reported on or created; executed-evalset-id: the one execute-runs created
 - comparison-url, secondary-comparison-url: where to compare the agentspecs, when more than one ran
 - prepared-spec-path, spec-path: the spec prepare-spec wrote
 - decision-comment, decision-count, decision-posted: what post-decision found and posted
@@ -191,7 +196,7 @@ evalset-id; post-decision needs evalset-id or launch-id.
 
 ### Use From Another Repository
 
-Example workflow step (single evalset):
+Example workflow step (one benchmark):
 
 ```yaml
 uses: datalayer/github-actions@main
@@ -204,7 +209,7 @@ with:
   export-csv: "true"
 ```
 
-Example workflow step (single evalset, account + billing context):
+Example workflow step (one benchmark, account + billing context):
 
 ```yaml
 uses: datalayer/github-actions@main
@@ -218,7 +223,7 @@ with:
   export-csv: "true"
 ```
 
-Run an evalset on Datalayer, then report on it. `execute-runs` writes no report of its own:
+Run a benchmark on Datalayer, then report on it. `execute-runs` writes no report of its own:
 
 ```yaml
 - name: Execute the runs
@@ -283,7 +288,7 @@ with:
   upload-report-artifacts: "false"
 ```
 
-Example workflow step (two evalsets that have runs, one comparison):
+Example workflow step (two benchmarks that have runs, one comparison):
 
 ```yaml
 uses: datalayer/github-actions@main
